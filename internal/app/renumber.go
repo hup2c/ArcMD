@@ -128,6 +128,7 @@ func (a *App) renumber(sp *space.Space, records []database.Renumbered) {
 	a.refreshOpenDatabases(sp.ID)
 	a.refreshSearch()
 	a.onDocumentSaved(sp.ID)
+	a.onGitDocumentSaved(sp.ID)
 	a.notify("%s", renumberedNotice(changed))
 	a.modelChanged()
 }

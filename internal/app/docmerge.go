@@ -2053,6 +2053,7 @@ func (m *docMerge) takeCopy(side int) {
 			m.settled(a.conflictsLeft(mergeCloud))
 			a.gitToast(fmt.Sprintf(i18n.T("「%s」已合并并保存"), gitFileName(rel)), says, "", nil)
 			a.onDocumentSaved(sp.ID)
+			a.onGitDocumentSaved(sp.ID)
 			m.told()
 		}
 	})

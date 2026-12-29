@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -31,11 +32,10 @@ func TestGitAutoCommitOffByDefaultAndOnInterval(t *testing.T) {
 	d.changes(3)
 	d.show()
 	head := d.a.gitPanel.snap.HeadHash
-	remote := d.remoteHead("main")
 
 	// Off by default: time passing leaves changes alone.
-	if d.a.prefs.GitAutoCommit || d.a.prefs.GitAutoCommitInterval != 0 {
-		t.Fatalf("auto-commit must be off by default: %+v", d.a.prefs)
+	if d.a.prefs.GitAutoCommit || d.a.prefs.GitAutoCommitInterval != 0 || d.a.prefs.NoGitAutoPush || d.a.prefs.NoGitAutoCommitOnSave {
+		t.Fatalf("auto-commit must be off by default with push and save triggers enabled: %+v", d.a.prefs)
 	}
 	d.tt.Advance(2 * time.Hour)
 	d.tt.Frame()
@@ -61,8 +61,8 @@ func TestGitAutoCommitOffByDefaultAndOnInterval(t *testing.T) {
 	if err != nil || len(tl.Nodes) != 1 || tl.Nodes[0].Title != i18n.T("自动提交") {
 		t.Fatalf("expected the auto commit title, got %+v, %v", tl.Nodes, err)
 	}
-	if d.remoteHead("main") != remote {
-		t.Fatal("auto-commit must not push")
+	if d.remoteHead("main") != got {
+		t.Fatalf("auto-commit should push by default: remote %s, head %s", d.remoteHead("main"), got)
 	}
 
 	// Nothing changed: the next interval does not make an empty commit.
@@ -97,6 +97,8 @@ func TestGitAutoCommitAllRepositories(t *testing.T) {
 				before[root] = head
 			}
 
+			d.a.prefs.NoGitAutoPush = true
+			d.a.savePrefs()
 			enableGitAutoCommit(d.a, 5)
 			d.tt.Frame()
 			d.tt.Advance(5 * time.Minute)
@@ -189,6 +191,132 @@ func TestGitAutoCommitSavesOpenDocument(t *testing.T) {
 	}
 }
 
+func TestGitAutoPushFollowsAutoCommit(t *testing.T) {
+	d := newGitDemo(t)
+	d.changes(3)
+	d.show()
+	enableGitAutoCommit(d.a, 5)
+	d.tt.Frame()
+	d.tt.Advance(5 * time.Minute)
+	settleGit(d.tt)
+	d.settle()
+
+	snap, err := spacegit.Status(d.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.HeadHash == "" || len(snap.Changes) != 0 {
+		t.Fatalf("expected the changes committed, got %+v", snap)
+	}
+	if got := d.remoteHead("main"); got != snap.HeadHash {
+		t.Fatalf("auto-push did not publish the auto commit: remote %s, head %s", got, snap.HeadHash)
+	}
+	pushed := false
+	for _, act := range spacegit.ReadActivity(d.root) {
+		if act.Kind == spacegit.ActivityPush && act.Head == snap.HeadHash && act.Count > 0 {
+			pushed = true
+		}
+	}
+	if !pushed {
+		t.Fatalf("expected the auto-push in the activity log, got %+v", spacegit.ReadActivity(d.root))
+	}
+
+	// Turning auto-push off keeps later auto commits local.
+	d.a.prefs.NoGitAutoPush = true
+	d.a.savePrefs()
+	remote := d.remoteHead("main")
+	d.write(gitDemoIdeas, d.read(gitDemoIdeas)+"只提交，不推送。\n")
+	d.tt.Advance(5 * time.Minute)
+	settleGit(d.tt)
+	d.settle()
+	head, changes := gitHeadAndChanges(t, d.root)
+	if head == snap.HeadHash || changes != 0 {
+		t.Fatalf("expected another auto commit, got head %s, %d changes", head, changes)
+	}
+	if got := d.remoteHead("main"); got != remote {
+		t.Fatalf("auto-push still ran while off: remote %s -> %s", remote, got)
+	}
+}
+
+func TestGitAutoPushRetriesOnNextInterval(t *testing.T) {
+	d := newGitDemo(t)
+	d.show()
+	good := d.bare
+	d.remoteAt(filepath.Join(t.TempDir(), "missing.git"))
+	d.changes(2)
+	enableGitAutoCommit(d.a, 5)
+	d.tt.Frame()
+	d.tt.Advance(5 * time.Minute)
+	settleGit(d.tt)
+	d.settle()
+
+	head, changes := gitHeadAndChanges(t, d.root)
+	if changes != 0 || head == "" {
+		t.Fatalf("expected the auto commit to succeed, got head %s, %d changes", head, changes)
+	}
+	if d.remoteHead("main") == head {
+		t.Fatal("the unreachable remote unexpectedly received the push")
+	}
+
+	// The next interval retries the push even though no new commit is made.
+	d.remoteAt(good)
+	d.tt.Advance(5 * time.Minute)
+	settleGit(d.tt)
+	d.settle()
+	if got, _ := gitHeadAndChanges(t, d.root); got != head {
+		t.Fatalf("the retry made another commit: %s -> %s", head, got)
+	}
+	if got := d.remoteHead("main"); got != head {
+		t.Fatalf("the retry did not push: remote %s, head %s", got, head)
+	}
+}
+
+func TestGitAutoCommitOnSave(t *testing.T) {
+	d := newGitDemo(t)
+	d.show()
+	enableGitAutoCommit(d.a, 60)
+	head := d.a.gitPanel.snap.HeadHash
+	d.a.doc.ed.SetSelection(0, 0)
+	d.a.doc.ed.ReplaceText(nil, "保存后自动提交。")
+	if !d.a.flushCurrent() {
+		t.Fatal("could not save the open document")
+	}
+	d.tt.Frame()
+	d.tt.Advance(14 * time.Second)
+	d.tt.Frame()
+	if got, _ := gitHeadAndChanges(t, d.root); got != head {
+		t.Fatalf("post-save auto-commit ran before its 15-second debounce: %s", got)
+	}
+	d.tt.Advance(time.Second)
+	settleGit(d.tt)
+	d.settle()
+	got, changes := gitHeadAndChanges(t, d.root)
+	if got == head || changes != 0 {
+		t.Fatalf("post-save auto-commit did not run: head %s -> %s, %d changes", head, got, changes)
+	}
+	if !strings.Contains(d.read(gitDemoMinutes), "保存后自动提交。") {
+		t.Fatalf("saved document was not written: %q", d.read(gitDemoMinutes))
+	}
+	if remote := d.remoteHead("main"); remote != got {
+		t.Fatalf("post-save auto-commit did not push by default: remote %s, head %s", remote, got)
+	}
+
+	// Turning the save trigger off stops the 15-second debounce.
+	d.a.prefs.NoGitAutoCommitOnSave = true
+	d.a.savePrefs()
+	d.a.doc.ed.SetSelection(0, 0)
+	d.a.doc.ed.ReplaceText(nil, "保存后不再自动提交。")
+	if !d.a.flushCurrent() {
+		t.Fatal("could not save the open document")
+	}
+	d.tt.Frame()
+	d.tt.Advance(20 * time.Second)
+	settleGit(d.tt)
+	if again, _ := gitHeadAndChanges(t, d.root); again != got {
+		t.Fatalf("post-save auto-commit ran while off: %s -> %s", got, again)
+	}
+}
+
 func TestGitAutoCommitSettingsAndCommand(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.openSettings(tabSpaces)
@@ -204,20 +332,34 @@ func TestGitAutoCommitSettingsAndCommand(t *testing.T) {
 	if saved, err := a.prefStore.Load(); err != nil || !saved.GitAutoCommit {
 		t.Fatalf("auto-commit setting not saved: %+v, %v", saved, err)
 	}
-	scrollSettingsTo(t, tt, "自动提交间隔")
-	if !tt.HasText("每 15 分钟") {
-		t.Fatalf("missing default interval: %v", tt.Texts())
+	scrollSettingsTo(t, tt, "提交间隔")
+	for _, label := range []string{"5 分钟", "15 分钟", "30 分钟", "60 分钟"} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing interval %q: %v", label, tt.Texts())
+		}
 	}
-	if err := tt.Click("每 15 分钟"); err != nil {
+	if err := tt.Click("30 分钟"); err != nil {
 		t.Fatal(err)
-	}
-	settle(tt)
-	if err := tt.Click("每 30 分钟"); err != nil {
-		t.Fatalf("missing interval choices: %v", err)
 	}
 	settle(tt)
 	if saved, err := a.prefStore.Load(); err != nil || saved.GitAutoCommitInterval != 30 {
 		t.Fatalf("auto-commit interval not saved: %+v, %v", saved, err)
+	}
+	scrollSettingsTo(t, tt, "保存文档后自动提交")
+	if err := tt.Click("保存文档后自动提交"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if saved, err := a.prefStore.Load(); err != nil || !saved.NoGitAutoCommitOnSave {
+		t.Fatalf("save trigger setting not saved: %+v, %v", saved, err)
+	}
+	scrollSettingsTo(t, tt, "自动推送到远端")
+	if err := tt.Click("自动推送到远端"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if saved, err := a.prefStore.Load(); err != nil || !saved.NoGitAutoPush {
+		t.Fatalf("auto-push setting not saved: %+v, %v", saved, err)
 	}
 
 	a.settingsOpen = false

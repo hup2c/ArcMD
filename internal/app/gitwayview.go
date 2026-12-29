@@ -580,27 +580,37 @@ func (a *App) settingsGitWay(pal settingsLook) {
 	})
 	settingsDivider(pal)
 	auto := a.prefs.GitAutoCommit
-	settingsToggleRow(pal, "git-auto-commit", i18n.T("自动提交本地改动"), i18n.T("每隔一段时间把有改动的 Git 仓库自动提交一次，不会推送。"), &auto, func() {
+	settingsToggleRow(pal, "git-auto-commit", i18n.T("自动提交本地改动"), i18n.T("每隔一段时间或保存文档后在后台自动提交本地改动。"), &auto, func() {
 		a.prefs.GitAutoCommit = auto
 		a.gitAutoCommitChanged()
 	})
 	if a.prefs.GitAutoCommit {
 		settingsDivider(pal)
 		minutes := a.prefs.EffectiveGitAutoCommitInterval()
+		at := 0
+		for i, n := range prefs.GitAutoCommitIntervals {
+			if n == minutes {
+				at = i
+			}
+		}
 		ui.Row().Key("git-auto-commit-interval-row").Style(s.Padding(14, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2.5)).Children(func() {
-				ui.Text(i18n.T("自动提交间隔")).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(pal.text))
-				ui.Text(i18n.T("自动提交只在本机进行，不会推送。")).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(pal.muted), s.Pretty(true))
+			ui.Text(i18n.T("提交间隔")).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(pal.text), s.Grow(1))
+			settingsSegmented(pal, "git-auto-commit-interval", i18n.T("提交间隔"), &at, i18n.T("5 分钟"), i18n.T("15 分钟"), i18n.T("30 分钟"), i18n.T("60 分钟")).OnChange(func() {
+				a.prefs.GitAutoCommitInterval = prefs.GitAutoCommitIntervals[at]
+				a.gitAutoCommitChanged()
 			})
-			a.settingsMenuBtn(pal, "git-auto-commit-interval", fmt.Sprintf(i18n.T("每 %d 分钟"), minutes), func(m *editor.PopupMenu) {
-				for _, n := range prefs.GitAutoCommitIntervals {
-					n := n
-					menuChoiceItem(m, fmt.Sprintf(i18n.T("每 %d 分钟"), n), n == minutes).OnClick(func() {
-						a.prefs.GitAutoCommitInterval = n
-						a.gitAutoCommitChanged()
-					})
-				}
-			})
+		})
+		settingsDivider(pal)
+		save := !a.prefs.NoGitAutoCommitOnSave
+		settingsToggleRow(pal, "git-auto-commit-on-save", i18n.T("保存文档后自动提交"), i18n.T("保存空间文档 15 秒后自动提交本地改动。"), &save, func() {
+			a.prefs.NoGitAutoCommitOnSave = !save
+			a.savePrefs()
+		})
+		settingsDivider(pal)
+		push := !a.prefs.NoGitAutoPush
+		settingsToggleRow(pal, "git-auto-push", i18n.T("自动推送到远端"), i18n.T("自动提交后把当前分支推送到远端；需要先设置远端，失败时下一轮重试。"), &push, func() {
+			a.prefs.NoGitAutoPush = !push
+			a.savePrefs()
 		})
 	}
 }

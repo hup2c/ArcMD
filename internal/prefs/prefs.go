@@ -189,10 +189,14 @@ type Prefs struct {
 	GitPanelWidth  float32 `json:"gitPanelWidth,omitempty"`
 	// GitRepository is GitEach or GitShared, empty while nobody chose one.
 	GitRepository string `json:"gitRepository,omitempty"`
-	// GitAutoCommit commits local changes in managed Git repositories on a
-	// schedule; GitAutoCommitInterval is the interval in minutes.
+	// GitAutoCommit commits local changes in managed Git repositories in the
+	// background; GitAutoCommitInterval is the timer interval in minutes.
+	// Saving a document commits after 15 seconds unless NoGitAutoCommitOnSave,
+	// and auto-commit pushes when a remote is configured unless NoGitAutoPush.
 	GitAutoCommit         bool `json:"gitAutoCommit,omitempty"`
 	GitAutoCommitInterval int  `json:"gitAutoCommitInterval,omitempty"`
+	NoGitAutoCommitOnSave bool `json:"noGitAutoCommitOnSave,omitempty"`
+	NoGitAutoPush         bool `json:"noGitAutoPush,omitempty"`
 	// SidebarWidth is the docked file sidebar's width. 0 keeps the default 230.
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
 	// SidebarClosed folds the file sidebar away across launches; false keeps

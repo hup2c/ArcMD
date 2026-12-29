@@ -177,9 +177,13 @@ type gitPanelState struct {
 	awayPins map[string]string
 
 	// autoRunning says a scheduled auto-commit is writing repositories in the
-	// background, and autoNext is when the next one is due.
+	// background, autoRoots are the repositories it works on, and autoNext is
+	// when the next one is due.
 	autoRunning bool
+	autoRoots   []string
 	autoNext    time.Time
+	autoSaveArm bool // a document was saved; arm the 15-second post-save commit
+	autoSaveDue time.Time
 
 	// reads numbers what is read from the repository. reading is the one on
 	// its way, 0 without one, and again says to read once more after it, whole
@@ -868,7 +872,12 @@ func (a *App) waitForGit(then func()) bool {
 func (a *App) gitWritesFiles() bool {
 	p := &a.gitPanel
 	if p.autoRunning {
-		return true
+		for _, root := range p.autoRoots {
+			if spacegit.Working(root) {
+				return true
+			}
+		}
+		return false
 	}
 	for root := range p.running {
 		busy := p.busy

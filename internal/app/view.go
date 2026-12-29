@@ -494,6 +494,7 @@ func (a *App) maintainDocuments(c *ui.Context) {
 			}
 			if d.space != nil {
 				a.onDocumentSaved(d.space.ID)
+				a.onGitDocumentSaved(d.space.ID)
 				a.onGitSpaceChanged(d.space.ID)
 				a.onCloudFilesChanged(d.space.ID)
 				if !d.isDatabase() {
